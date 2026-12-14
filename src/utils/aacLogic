@@ -1,0 +1,539 @@
+import type { LanguageCode } from '../i18n/types';
+
+export type AacCategoryId =
+  | 'basic-needs'
+  | 'food-drink'
+  | 'pain'
+  | 'emotions'
+  | 'medical-needs'
+  | 'family'
+  | 'social'
+  | 'emergency'
+  | 'custom';
+
+export const CORE_AAC_CATEGORY_IDS: readonly AacCategoryId[] = [
+  'basic-needs',
+  'food-drink',
+  'pain',
+  'emotions',
+  'medical-needs',
+  'family',
+  'social',
+  'emergency',
+] as const;
+
+export interface AacTile {
+  id: string;
+  categoryId: AacCategoryId;
+  customBoardId?: string;
+  customCategoryName?: string;
+  iconKey: string;
+  labels: Record<LanguageCode, string>;
+  accessibleLabels?: Record<LanguageCode, string>;
+  spokenPhrase: Record<LanguageCode, string>;
+  speakable?: boolean;
+  urgent?: boolean;
+  isCustom?: boolean;
+}
+
+export interface CustomAacBoard {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: number;
+}
+
+export interface SavedAacSentence {
+  id: string;
+  label: string;
+  tokens: AacTile[];
+  createdAt: number;
+}
+
+export type BodyMapOnsetId = 'just-started' | 'hours' | 'days' | 'ongoing';
+
+export interface BodyMapLogEntry {
+  id: string;
+  regionIds: string[];
+  regionLabel: string;
+  intensity: number;
+  symptomId: string;
+  symptomLabel: string;
+  onsetId: BodyMapOnsetId;
+  onsetLabel: string;
+  phrase: string;
+  createdAt: number;
+}
+
+export interface AacSentenceState {
+  tokens: AacTile[];
+  history: AacTile[][];
+}
+
+export function appendTileToSentence(
+  state: AacSentenceState,
+  tile: AacTile
+): AacSentenceState {
+  return {
+    tokens: [...state.tokens, tile],
+    history: [...state.history, state.tokens],
+  };
+}
+
+export function appendTilesToSentence(
+  state: AacSentenceState,
+  tiles: AacTile[]
+): AacSentenceState {
+  if (tiles.length === 0) return state;
+  return {
+    tokens: [...state.tokens, ...tiles],
+    history: [...state.history, state.tokens],
+  };
+}
+
+export function removeTokenAtIndex(
+  state: AacSentenceState,
+  index: number
+): AacSentenceState {
+  if (index < 0 || index >= state.tokens.length) {
+    return state;
+  }
+  return {
+    tokens: state.tokens.filter((_, idx) => idx !== index),
+    history: [...state.history, state.tokens],
+  };
+}
+
+export function moveTokenInSentence(
+  state: AacSentenceState,
+  fromIndex: number,
+  toIndex: number
+): AacSentenceState {
+  if (
+    fromIndex < 0 ||
+    fromIndex >= state.tokens.length ||
+    toIndex < 0 ||
+    toIndex >= state.tokens.length ||
+    fromIndex === toIndex
+  ) {
+    return state;
+  }
+  const next = [...state.tokens];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return {
+    tokens: next,
+    history: [...state.history, state.tokens],
+  };
+}
+
+export function undoSentenceChange(state: AacSentenceState): AacSentenceState {
+  if (state.history.length === 0) {
+    return state;
+  }
+  const previous = state.history[state.history.length - 1];
+  return {
+    tokens: previous,
+    history: state.history.slice(0, -1),
+  };
+}
+
+export function clearSentence(state: AacSentenceState): AacSentenceState {
+  if (state.tokens.length === 0) {
+    return state;
+  }
+  return {
+    tokens: [],
+    history: [...state.history, state.tokens],
+  };
+}
+
+export function formatSentenceText(
+  tokens: AacTile[],
+  language: LanguageCode
+): string {
+  if (tokens.length === 0) return '';
+  return tokens
+    .map((token) =>
+      (token.spokenPhrase[language] || token.labels[language] || token.labels.en).trim()
+    )
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\b(please)\s+\1\b/gi, '$1')
+    .replace(/(කරුණාකර)\s+\1/g, '$1')
+    .replace(/(தயவுசெய்து)\s+\1/g, '$1')
+    .trim();
+}
+
+export function getTileAccessibleLabel(tile: AacTile, language: LanguageCode): string {
+  return (
+    tile.accessibleLabels?.[language] ||
+    tile.labels[language] ||
+    tile.labels.en
+  );
+}
+
+export function createCustomBoard(input: {
+  name: string;
+  description?: string;
+}): { ok: true; board: CustomAacBoard } | { ok: false; error: string } {
+  const name = input.name.trim();
+  if (name.length < 2) {
+    return { ok: false, error: 'Board name must contain at least 2 characters.' };
+  }
+  if (name.length > 40) {
+    return { ok: false, error: 'Board name must not exceed 40 characters.' };
+  }
+  return {
+    ok: true,
+    board: {
+      id: `board-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      description: input.description?.trim() || undefined,
+      createdAt: Date.now(),
+    },
+  };
+}
+
+export function updateCustomBoardInList(
+  boards: CustomAacBoard[],
+  boardId: string,
+  updates: { name: string; description?: string }
+): { ok: true; boards: CustomAacBoard[] } | { ok: false; error: string } {
+  const name = updates.name.trim();
+  if (name.length < 2) {
+    return { ok: false, error: 'Board name must contain at least 2 characters.' };
+  }
+  if (name.length > 40) {
+    return { ok: false, error: 'Board name must not exceed 40 characters.' };
+  }
+  return {
+    ok: true,
+    boards: boards.map((b) =>
+      b.id === boardId
+        ? { ...b, name, description: updates.description?.trim() || undefined }
+        : b
+    ),
+  };
+}
+
+export function createCustomTile(input: {
+  phrase: string;
+  phraseSi?: string;
+  phraseTa?: string;
+  categoryName?: string;
+  boardId?: string;
+  iconKey?: string;
+  speakable?: boolean;
+  language: LanguageCode;
+}): { ok: true; tile: AacTile } | { ok: false; error: string } {
+  const trimmed = input.phrase.trim();
+  if (trimmed.length < 2) {
+    return { ok: false, error: 'Phrase must contain at least 2 characters.' };
+  }
+  if (trimmed.length > 80) {
+    return { ok: false, error: 'Phrase must not exceed 80 characters.' };
+  }
+  const siText = input.phraseSi?.trim() || trimmed;
+  const taText = input.phraseTa?.trim() || trimmed;
+  const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const tile: AacTile = {
+    id,
+    categoryId: 'custom',
+    customBoardId: input.boardId,
+    customCategoryName: input.categoryName?.trim() || 'Personal',
+    iconKey: input.iconKey || 'message',
+    labels: {
+      en: trimmed,
+      si: siText,
+      ta: taText,
+    },
+    accessibleLabels: {
+      en: `Personal phrase: ${trimmed}`,
+      si: `පෞද්ගලික ප්‍රකාශය: ${siText}`,
+      ta: `தனிப்பட்ட சொற்றொடர்: ${taText}`,
+    },
+    spokenPhrase: {
+      en: trimmed,
+      si: siText,
+      ta: taText,
+    },
+    speakable: input.speakable ?? true,
+    isCustom: true,
+  };
+  return { ok: true, tile };
+}
+
+export function updateCustomTileInList(
+  tiles: AacTile[],
+  tileId: string,
+  input: {
+    phrase: string;
+    phraseSi?: string;
+    phraseTa?: string;
+    categoryName?: string;
+    boardId?: string;
+    iconKey?: string;
+    speakable?: boolean;
+  }
+): { ok: true; tiles: AacTile[] } | { ok: false; error: string } {
+  const trimmed = input.phrase.trim();
+  if (trimmed.length < 2) {
+    return { ok: false, error: 'Phrase must contain at least 2 characters.' };
+  }
+  if (trimmed.length > 80) {
+    return { ok: false, error: 'Phrase must not exceed 80 characters.' };
+  }
+  const siText = input.phraseSi?.trim() || trimmed;
+  const taText = input.phraseTa?.trim() || trimmed;
+
+  return {
+    ok: true,
+    tiles: tiles.map((tile) =>
+      tile.id === tileId
+        ? {
+            ...tile,
+            customBoardId: input.boardId ?? tile.customBoardId,
+            customCategoryName: input.categoryName?.trim() || tile.customCategoryName || 'Personal',
+            iconKey: input.iconKey || tile.iconKey,
+            speakable: input.speakable ?? tile.speakable,
+            labels: { en: trimmed, si: siText, ta: taText },
+            accessibleLabels: {
+              en: `Personal phrase: ${trimmed}`,
+              si: `පෞද්ගලික ප්‍රකාශය: ${siText}`,
+              ta: `தனிப்பட்ட சொற்றொடர்: ${taText}`,
+            },
+            spokenPhrase: { en: trimmed, si: siText, ta: taText },
+          }
+        : tile
+    ),
+  };
+}
+
+export function togglePinnedTile(pinnedIds: string[], tileId: string): string[] {
+  if (pinnedIds.includes(tileId)) {
+    return pinnedIds.filter((id) => id !== tileId);
+  }
+  return [tileId, ...pinnedIds];
+}
+
+export function createSavedSentence(input: {
+  tokens: AacTile[];
+  language: LanguageCode;
+  label?: string;
+}): { ok: true; sentence: SavedAacSentence } | { ok: false; error: string } {
+  if (input.tokens.length === 0) {
+    return { ok: false, error: 'Add at least one symbol before saving a sentence.' };
+  }
+  const derivedText = formatSentenceText(input.tokens, input.language);
+  const label = (input.label?.trim() || derivedText).slice(0, 80);
+  if (!label) {
+    return { ok: false, error: 'Sentence text cannot be empty.' };
+  }
+  return {
+    ok: true,
+    sentence: {
+      id: `sent-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label,
+      tokens: input.tokens,
+      createdAt: Date.now(),
+    },
+  };
+}
+
+export function getPainSeverityBand(intensity: number): {
+  level: number;
+  band: 'mild' | 'moderate' | 'severe' | 'unbearable';
+  labels: Record<LanguageCode, string>;
+} {
+  const level = Math.max(1, Math.min(10, Math.round(intensity)));
+  if (level <= 3) {
+    return {
+      level,
+      band: 'mild',
+      labels: { en: 'Mild', si: 'මඳ', ta: 'குறைவான' },
+    };
+  }
+  if (level <= 6) {
+    return {
+      level,
+      band: 'moderate',
+      labels: { en: 'Moderate', si: 'මධ්‍යම', ta: 'மிதமான' },
+    };
+  }
+  if (level <= 8) {
+    return {
+      level,
+      band: 'severe',
+      labels: { en: 'Severe', si: 'තද', ta: 'கடுமையான' },
+    };
+  }
+  return {
+    level,
+    band: 'unbearable',
+    labels: { en: 'Very Severe', si: 'ඉතා අධික', ta: 'தாங்க முடியாத' },
+  };
+}
+
+function joinRegionList(names: string[], language: LanguageCode): string {
+  const clean = names.map((n) => n.trim()).filter(Boolean);
+  if (clean.length === 0) return '';
+  if (clean.length === 1) return clean[0];
+  const conj = language === 'si' ? 'සහ' : language === 'ta' ? 'மற்றும்' : 'and';
+  if (clean.length === 2) return `${clean[0]} ${conj} ${clean[1]}`;
+  return `${clean.slice(0, -1).join(', ')} ${conj} ${clean[clean.length - 1]}`;
+}
+
+export function buildBodyMapPhrase(params: {
+  regionName?: Record<LanguageCode, string>;
+  regionNames?: Array<Record<LanguageCode, string>>;
+  intensity: number;
+  symptom: Record<LanguageCode, string>;
+  onset?: Record<LanguageCode, string>;
+  language: LanguageCode;
+}): string {
+  const { level, labels: bandLabels } = getPainSeverityBand(params.intensity);
+  const rawRegions =
+    params.regionNames && params.regionNames.length > 0
+      ? params.regionNames
+      : params.regionName
+      ? [params.regionName]
+      : [{ en: 'body', si: 'සිරුර', ta: 'உடல்' }];
+
+  const regionText = joinRegionList(
+    rawRegions.map((r) => r[params.language] || r.en),
+    params.language
+  );
+  const symptom = params.symptom[params.language] || params.symptom.en;
+  const bandLabel = bandLabels[params.language] || bandLabels.en;
+  const onsetText = params.onset ? (params.onset[params.language] || params.onset.en).trim() : '';
+
+  if (params.language === 'si') {
+    const onsetSuffix = onsetText ? ` (${onsetText})` : '';
+    return `මට ${regionText} ප්‍රදේශයේ ${bandLabel} ${symptom} වේදනාවක් ඇත (තීව්‍රතාව ${level}/10)${onsetSuffix}.`;
+  }
+  if (params.language === 'ta') {
+    const onsetSuffix = onsetText ? ` (${onsetText})` : '';
+    return `எனக்கு ${regionText} பகுதியில் ${bandLabel} ${symptom} வலி உள்ளது (தீவிரம் ${level}/10)${onsetSuffix}.`;
+  }
+  const onsetSuffix = onsetText ? ` — ${onsetText.toLowerCase()}` : '';
+  return `I have ${bandLabel.toLowerCase()} ${symptom.toLowerCase()} discomfort in my ${regionText.toLowerCase()} (pain level ${level} out of 10${onsetSuffix}).`;
+}
+
+export function createBodyMapLogEntry(params: {
+  regionIds: string[];
+  regionLabel: string;
+  intensity: number;
+  symptomId: string;
+  symptomLabel: string;
+  onsetId: BodyMapOnsetId;
+  onsetLabel: string;
+  phrase: string;
+}): BodyMapLogEntry {
+  return {
+    id: `bmlog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    regionIds: params.regionIds,
+    regionLabel: params.regionLabel,
+    intensity: Math.max(1, Math.min(10, Math.round(params.intensity))),
+    symptomId: params.symptomId,
+    symptomLabel: params.symptomLabel,
+    onsetId: params.onsetId,
+    onsetLabel: params.onsetLabel,
+    phrase: params.phrase,
+    createdAt: Date.now(),
+  };
+}
+
+export function formatBodyMapLogSummary(entries: BodyMapLogEntry[]): string {
+  if (entries.length === 0) return '';
+  const header = 'JeevaVoice Body Communication Log (Non-Diagnostic Communication Aid)';
+  const lines = entries.map((entry) => {
+    const timeStr = new Date(entry.createdAt).toLocaleString();
+    return `[${timeStr}] ${entry.regionLabel} · ${entry.symptomLabel} · ${entry.intensity}/10 · ${entry.onsetLabel}\n  "${entry.phrase}"`;
+  });
+  return [header, '', ...lines].join('\n');
+}
+
+const PENDING_BODYMAP_TILE_KEY = 'jeevalink.pendingAacTile.v1';
+
+export function savePendingAacTile(tile: AacTile): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PENDING_BODYMAP_TILE_KEY, JSON.stringify(tile));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function consumePendingAacTile(): AacTile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PENDING_BODYMAP_TILE_KEY);
+    if (!raw) return null;
+    window.localStorage.removeItem(PENDING_BODYMAP_TILE_KEY);
+    const parsed = JSON.parse(raw) as AacTile;
+    if (parsed && typeof parsed.id === 'string' && parsed.labels) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function advanceScanIndex(currentIndex: number, totalItems: number): number {
+  if (totalItems <= 0) return 0;
+  if (currentIndex < 0) return 0;
+  return (currentIndex + 1) % totalItems;
+}
+
+export function shouldAcceptMotorTap(params: {
+  lastTapAtMs: number | null;
+  lastTileId: string | null;
+  currentTileId: string;
+  nowMs: number;
+  debounceMs: number;
+}): boolean {
+  if (params.debounceMs <= 0 || params.lastTapAtMs === null) {
+    return true;
+  }
+  const elapsed = params.nowMs - params.lastTapAtMs;
+  if (elapsed < params.debounceMs && params.lastTileId === params.currentTileId) {
+    return false;
+  }
+  // Global brief cooldown (half of configured debounce) guards accidental multi-finger brush across adjacent tiles
+  if (elapsed < Math.min(350, Math.round(params.debounceMs * 0.6))) {
+    return false;
+  }
+  return true;
+}
+
+export type SwitchScanActionId = 'speak' | 'undo' | 'clear' | 'home';
+
+export type SwitchScanTarget<T> =
+  | { kind: 'tile'; tile: T; tileIndex: number; label: string }
+  | { kind: 'action'; actionId: SwitchScanActionId; label: string };
+
+export function buildSwitchScanTargets<T>(
+  tiles: T[],
+  getLabel: (tile: T) => string,
+  options: { hasMessage: boolean; isHomeCategory: boolean }
+): Array<SwitchScanTarget<T>> {
+  const targets: Array<SwitchScanTarget<T>> = tiles.map((tile, tileIndex) => ({
+    kind: 'tile',
+    tile,
+    tileIndex,
+    label: getLabel(tile),
+  }));
+
+  if (options.hasMessage) {
+    targets.push({ kind: 'action', actionId: 'speak', label: 'Speak message' });
+    targets.push({ kind: 'action', actionId: 'undo', label: 'Undo last word' });
+    targets.push({ kind: 'action', actionId: 'clear', label: 'Clear message' });
+  }
+  if (!options.isHomeCategory) {
+    targets.push({ kind: 'action', actionId: 'home', label: 'Return to Home board' });
+  }
+  return targets;
+}
