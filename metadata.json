@@ -1,0 +1,8 @@
+{
+  "name": "ApexBioma",
+  "description": "Multilingual AI-powered health accessibility, interactive 3D anatomy, and biological learning ecosystem built for Sri Lanka and global learners.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
